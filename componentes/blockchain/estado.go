@@ -13,10 +13,17 @@ type Conta struct {
 
 // BloqueioPagamento representa creditos de um passageiro retidos em escrow para uma reserva.
 type BloqueioPagamento struct {
-	ReservaID  string `json:"reserva_id"`
-	Passageiro string `json:"passageiro"`
-	ValorTotal int64  `json:"valor_total"`
-	Status     string `json:"status"` // "BLOQUEADO" ou "LIQUIDADO"
+	ReservaID            string             `json:"reserva_id"`
+	Passageiro           string             `json:"passageiro"`
+	ValorTotal           int64              `json:"valor_total"`
+	PrazoCancelamento    int64              `json:"prazo_cancelamento,omitempty"`
+	PercentualRetencao   int64              `json:"percentual_retencao,omitempty"`
+	DestinatarioRetencao string             `json:"destinatario_retencao,omitempty"`
+	Divisoes             []DivisaoPagamento `json:"divisoes,omitempty"`
+	Status               string             `json:"status"` // "BLOQUEADO", "LIQUIDADO" ou "CANCELADO"
+	DentroDoPrazo        bool               `json:"dentro_do_prazo,omitempty"`
+	ValorDevolvido       int64              `json:"valor_devolvido,omitempty"`
+	ValorRetido          int64              `json:"valor_retido,omitempty"`
 }
 
 // Estado representa a maquina de estados deterministica derivada dos blocos confirmados.
@@ -141,6 +148,9 @@ func (e *Estado) AplicarTransacao(tx *Transacao) error {
 		if err := json.Unmarshal(tx.Dados, &dados); err != nil || dados.ReservaID == "" {
 			return ErrReservaInvalida
 		}
+		if dados.PercentualRetencao < 0 || dados.PercentualRetencao > 100 {
+			return ErrPercentualInvalido
+		}
 		if _, existe := e.bloqueios[dados.ReservaID]; existe {
 			return fmt.Errorf("%w: %s", ErrBloqueioJaExiste, dados.ReservaID)
 		}
@@ -149,15 +159,18 @@ func (e *Estado) AplicarTransacao(tx *Transacao) error {
 				ErrSaldoInsuficiente, tx.Remetente, contaRem.Saldo, tx.Valor)
 		}
 
-		// Deduz do saldo disponivel do passageiro e move para o escrow da reserva
 		contaRem.Saldo -= tx.Valor
 		contaRem.Nonce = tx.Nonce
 		e.contas[tx.Remetente] = contaRem
 		e.bloqueios[dados.ReservaID] = BloqueioPagamento{
-			ReservaID:  dados.ReservaID,
-			Passageiro: tx.Remetente,
-			ValorTotal: tx.Valor,
-			Status:     "BLOQUEADO",
+			ReservaID:            dados.ReservaID,
+			Passageiro:           tx.Remetente,
+			ValorTotal:           tx.Valor,
+			PrazoCancelamento:    dados.PrazoCancelamento,
+			PercentualRetencao:   dados.PercentualRetencao,
+			DestinatarioRetencao: dados.DestinatarioRetencao,
+			Divisoes:             dados.Divisoes,
+			Status:               "BLOQUEADO",
 		}
 		return nil
 
@@ -203,6 +216,55 @@ func (e *Estado) AplicarTransacao(tx *Transacao) error {
 		return nil
 
 	case TxCancelamento:
+		var dados DadosCancelamentoReserva
+		if len(tx.Dados) > 0 && json.Unmarshal(tx.Dados, &dados) == nil && dados.ReservaID != "" {
+			bloq, ok := e.bloqueios[dados.ReservaID]
+			if !ok {
+				return fmt.Errorf("%w: %s", ErrBloqueioNaoEncontrado, dados.ReservaID)
+			}
+			if bloq.Status == "LIQUIDADO" {
+				return fmt.Errorf("%w: %s", ErrBloqueioJaLiquidado, dados.ReservaID)
+			}
+			if bloq.Status == "CANCELADO" {
+				return fmt.Errorf("%w: %s", ErrBloqueioJaCancelado, dados.ReservaID)
+			}
+
+			// Verificacao deterministica do prazo usando o timestamp da transacao
+			dentroDoPrazo := bloq.PrazoCancelamento == 0 || tx.Timestamp <= bloq.PrazoCancelamento
+			var retido int64
+			if !dentroDoPrazo && bloq.PercentualRetencao > 0 {
+				retido = (bloq.ValorTotal * bloq.PercentualRetencao) / 100
+			}
+			devolvido := bloq.ValorTotal - retido
+
+			// Devolve a parcela do passageiro
+			if devolvido > 0 {
+				contaPass := e.contas[bloq.Passageiro]
+				contaPass.Saldo += devolvido
+				e.contas[bloq.Passageiro] = contaPass
+			}
+
+			// Aplica a retencao (dividida proporcionalmente entre os motoristas ou enviada ao destinatario)
+			if retido > 0 {
+				if err := e.distribuirRetencao(bloq, tx.Destinatario, retido); err != nil {
+					return err
+				}
+			}
+
+			bloq.Status = "CANCELADO"
+			bloq.DentroDoPrazo = dentroDoPrazo
+			bloq.ValorDevolvido = devolvido
+			bloq.ValorRetido = retido
+			e.bloqueios[dados.ReservaID] = bloq
+
+			// Atualiza o nonce do remetente (re-le do mapa caso o remetente seja o proprio passageiro)
+			contaRem = e.contas[tx.Remetente]
+			contaRem.Nonce = tx.Nonce
+			e.contas[tx.Remetente] = contaRem
+			return nil
+		}
+
+		// Fluxo direto de estorno sem escrow
 		if tx.Valor > 0 {
 			if tx.Destinatario == "" || tx.Destinatario == tx.Remetente {
 				return ErrDestinatarioInvalido
@@ -250,4 +312,41 @@ func ReconstruirEstado(blocos []*Bloco) (*Estado, error) {
 		}
 	}
 	return est, nil
+}
+
+func (e *Estado) distribuirRetencao(bloq BloqueioPagamento, fallbackDest string, retido int64) error {
+	if len(bloq.Divisoes) > 0 {
+		var baseTotal int64
+		for _, d := range bloq.Divisoes {
+			if d.Motorista == "" || d.Valor <= 0 {
+				return ErrDivisaoInvalida
+			}
+			baseTotal += d.Valor
+		}
+		var distribuido int64
+		for i, d := range bloq.Divisoes {
+			parte := (retido * d.Valor) / baseTotal
+			if i == len(bloq.Divisoes)-1 {
+				// Garante conservacao exata de centavos no arredondamento inteiro
+				parte = retido - distribuido
+			}
+			contaMot := e.contas[d.Motorista]
+			contaMot.Saldo += parte
+			e.contas[d.Motorista] = contaMot
+			distribuido += parte
+		}
+		return nil
+	}
+
+	dest := bloq.DestinatarioRetencao
+	if dest == "" {
+		dest = fallbackDest
+	}
+	if dest == "" {
+		return ErrDestinatarioInvalido
+	}
+	contaDest := e.contas[dest]
+	contaDest.Saldo += retido
+	e.contas[dest] = contaDest
+	return nil
 }

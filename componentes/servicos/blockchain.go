@@ -125,3 +125,12 @@ func LiquidarPagamentoItinerario(reservaID string, divisoes []blockchain.Divisao
 	}
 	return RegistrarEventoBlockchain(blockchain.TxLiquidacaoViagem, Config.Empresa, "escrow:"+reservaID, 0, dados)
 }
+
+// CancelarReservaBlockchain aplica as regras de prazo, devolucao e retencao da reserva.
+func CancelarReservaBlockchain(solicitante, reservaID, motivo string) (*blockchain.Bloco, error) {
+	dados := blockchain.DadosCancelamentoReserva{
+		ReservaID: reservaID,
+		Motivo:    motivo,
+	}
+	return RegistrarEventoBlockchain(blockchain.TxCancelamento, solicitante, Config.Empresa, 0, dados)
+}

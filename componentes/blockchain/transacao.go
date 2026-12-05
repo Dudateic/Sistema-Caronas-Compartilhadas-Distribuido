@@ -27,9 +27,20 @@ const (
 )
 
 // DadosBloqueioPagamento e o payload da transacao que compromete os creditos do passageiro.
+// DadosBloqueioPagamento e o payload da transacao que compromete os creditos do passageiro.
 type DadosBloqueioPagamento struct {
+	ReservaID            string             `json:"reserva_id"`
+	PrazoCancelamento    int64              `json:"prazo_cancelamento,omitempty"`    // Unix ms limite para cancelamento sem retencao
+	PercentualRetencao   int64              `json:"percentual_retencao,omitempty"`   // 0 a 100 (aplicado se cancelar apos o prazo)
+	DestinatarioRetencao string             `json:"destinatario_retencao,omitempty"` // usado se Divisoes estiver vazio
+	Divisoes             []DivisaoPagamento `json:"divisoes,omitempty"`              // proporcao dos motoristas para eventual retencao
+	Trechos              any                `json:"trechos,omitempty"`
+}
+
+// DadosCancelamentoReserva e o payload da transacao de cancelamento de uma reserva bloqueada.
+type DadosCancelamentoReserva struct {
 	ReservaID string `json:"reserva_id"`
-	Trechos   any    `json:"trechos,omitempty"`
+	Motivo    string `json:"motivo,omitempty"`
 }
 
 // DivisaoPagamento define a parcela de um motorista (de qualquer empresa do consorcio).
