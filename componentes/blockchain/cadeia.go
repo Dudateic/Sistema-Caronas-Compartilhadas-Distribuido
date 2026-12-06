@@ -231,3 +231,15 @@ func (bc *Blockchain) Bloqueios() map[string]BloqueioPagamento {
 	defer bc.mu.RUnlock()
 	return bc.estado.SnapshotBloqueios()
 }
+
+func (bc *Blockchain) Reputacao(usuario string) ReputacaoUsuario {
+	bc.mu.RLock()
+	defer bc.mu.RUnlock()
+	return bc.estado.Reputacao(usuario)
+}
+
+func (bc *Blockchain) Reputacoes() map[string]ReputacaoUsuario {
+	bc.mu.RLock()
+	defer bc.mu.RUnlock()
+	return bc.estado.SnapshotReputacoes()
+}

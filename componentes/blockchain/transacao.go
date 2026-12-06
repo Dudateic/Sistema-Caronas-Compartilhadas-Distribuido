@@ -24,7 +24,26 @@ const (
 	TxEmissao           TipoTransacao = "emissao"
 	TxBloqueioPagamento TipoTransacao = "bloqueio_pagamento"
 	TxLiquidacaoViagem  TipoTransacao = "liquidacao_viagem"
+	TxReputacao         TipoTransacao = "reputacao"
 )
+
+type TipoEventoReputacao string
+
+const (
+	EventoAvaliacao          TipoEventoReputacao = "avaliacao"
+	EventoAusenciaEmbarque   TipoEventoReputacao = "ausencia_embarque"
+	EventoCancelamentoTardio TipoEventoReputacao = "cancelamento_tardio"
+	EventoDenuncia           TipoEventoReputacao = "denuncia"
+)
+
+// DadosReputacao e o payload das transacoes de reputacao portavel.
+type DadosReputacao struct {
+	Evento        TipoEventoReputacao `json:"evento"`
+	ReservaID     string              `json:"reserva_id,omitempty"`
+	EmpresaOrigem string              `json:"empresa_origem"` // empresa onde o evento ocorreu
+	Nota          int                 `json:"nota,omitempty"` // 1 a 5 (obrigatorio para avaliacao)
+	Motivo        string              `json:"motivo,omitempty"`
+}
 
 // DadosBloqueioPagamento e o payload da transacao que compromete os creditos do passageiro.
 // DadosBloqueioPagamento e o payload da transacao que compromete os creditos do passageiro.

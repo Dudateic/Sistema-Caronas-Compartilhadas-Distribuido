@@ -63,6 +63,23 @@ func RegistrarRotasBlockchain(mux *http.ServeMux) {
 			"blocos":  InstanciaBlockchain.Snapshot(),
 		})
 	})
+	mux.HandleFunc("/api/v1/blockchain/reputacao", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			http.Error(w, "metodo nao permitido", http.StatusMethodNotAllowed)
+			return
+		}
+		if InstanciaBlockchain == nil {
+			http.Error(w, "blockchain nao inicializada", http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		usuario := r.URL.Query().Get("usuario")
+		if usuario != "" {
+			_ = json.NewEncoder(w).Encode(InstanciaBlockchain.Reputacao(usuario))
+			return
+		}
+		_ = json.NewEncoder(w).Encode(InstanciaBlockchain.Reputacoes())
+	})
 
 	mux.HandleFunc("/api/v1/blockchain/validar", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
@@ -133,4 +150,16 @@ func CancelarReservaBlockchain(solicitante, reservaID, motivo string) (*blockcha
 		Motivo:    motivo,
 	}
 	return RegistrarEventoBlockchain(blockchain.TxCancelamento, solicitante, Config.Empresa, 0, dados)
+}
+
+// RegistrarReputacao grava avaliacao, ausencia, cancelamento tardio ou denuncia na blockchain.
+func RegistrarReputacao(autor, usuarioAlvo string, evento blockchain.TipoEventoReputacao, reservaID string, nota int, motivo string) (*blockchain.Bloco, error) {
+	dados := blockchain.DadosReputacao{
+		Evento:        evento,
+		ReservaID:     reservaID,
+		EmpresaOrigem: Config.Empresa,
+		Nota:          nota,
+		Motivo:        motivo,
+	}
+	return RegistrarEventoBlockchain(blockchain.TxReputacao, autor, usuarioAlvo, 0, dados)
 }
