@@ -99,6 +99,7 @@ func main() {
 	defer cancelar()
 	servicos.IniciarLimpezaBloqueios(ctx)
 	servicos.IniciarReenvioNotificacoes(ctx)
+	servicos.IniciarSincronizacaoBlockchain(ctx, 5*time.Second)
 
 	// API REST entre servidores
 	api := &http.Server{Addr: *httpAddr, Handler: servicos.NovoHandlerAPI(), ReadHeaderTimeout: 5 * time.Second}
@@ -162,6 +163,13 @@ func executarAntiEntropia(empresaLocal string, pares map[string]string) {
 
 	// Busca e registra as chaves públicas das parceiras antes das chamadas assinadas
 	servicos.SincronizarIdentidadesPares(pares)
+
+	if servicos.SincronizarBlockchainPares() {
+		visual.MensagemSucesso(fmt.Sprintf(
+			"[Anti-Entropia] Blockchain sincronizada com parceiras | Blocos: %d",
+			servicos.InstanciaBlockchain.Tamanho(),
+		))
+	}
 
 	ocupados := servicos.InstanciaCaronas.ObterTrechosOcupados()
 	if len(ocupados) == 0 {
