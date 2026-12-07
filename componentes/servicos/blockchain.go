@@ -129,3 +129,52 @@ func IniciarSincronizacaoBlockchain(ctx context.Context, intervalo time.Duration
 	}
 	InstanciaClienteBC.IniciarSincronizacaoAutomatica(ctx, InstanciaBlockchain, DiretorioIdentidades, intervalo)
 }
+
+// ConfirmarReservaComPagamento coordena a confirmacao atomica do 2PC com o
+// bloqueio de creditos no ledger, garantindo consistencia entre assento e saldo.
+func ConfirmarReservaComPagamento(
+	passageiro, reservaID string,
+	valorTotal, prazoCancelamento, percentualRetencao int64,
+	divisoes []blockchain.DivisaoPagamento,
+	trechos any,
+	executar2PC func() error,
+	compensar2PC func() error,
+) (*blockchain.Bloco, error) {
+	if InstanciaBlockchain == nil {
+		return nil, blockchain.ErrCadeiaVazia
+	}
+
+	// 1. Pre-checagem de saldo antes de travar assentos no 2PC
+	if InstanciaBlockchain.Saldo(passageiro) < valorTotal {
+		return nil, blockchain.ErrSaldoInsuficiente
+	}
+
+	// 2. Executa a confirmacao atomica da reserva (2PC entre empresas)
+	if err := executar2PC(); err != nil {
+		return nil, err
+	}
+
+	// 3. Compromete os creditos no ledger (escrow) via consenso
+	dados := blockchain.DadosBloqueioPagamento{
+		ReservaID:          reservaID,
+		PrazoCancelamento:  prazoCancelamento,
+		PercentualRetencao: percentualRetencao,
+		Divisoes:           divisoes,
+		Trechos:            trechos,
+	}
+	bloco, err := RegistrarEventoBlockchain(
+		blockchain.TxBloqueioPagamento,
+		passageiro,
+		"escrow:"+reservaID,
+		valorTotal,
+		dados,
+	)
+	if err != nil {
+		// Compensacao: se o ledger recusou (ex.: corrida de saldo ou sem quorum), desfaz a reserva
+		if compensar2PC != nil {
+			_ = compensar2PC()
+		}
+		return nil, err
+	}
+	return bloco, nil
+}
