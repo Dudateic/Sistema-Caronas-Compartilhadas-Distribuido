@@ -29,4 +29,8 @@ var (
 	ErrNotaInvalida             = errors.New("blockchain: nota de avaliacao deve estar entre 1 e 5")
 	ErrAutoAvaliacao            = errors.New("blockchain: usuario nao pode registrar reputacao para si mesmo")
 	ErrEventoReputacaoDuplicado = errors.New("blockchain: evento de reputacao ja registrado para esta reserva")
+	ErrValidadorNaoAutorizado = errors.New("blockchain: no nao autorizado na rede permissionada")
+	ErrQuorumInsuficiente     = errors.New("blockchain: quorum insuficiente para confirmar bloco")
+	ErrVotoDuplo              = errors.New("blockchain: conflito de voto para o mesmo indice de bloco")
+
 )

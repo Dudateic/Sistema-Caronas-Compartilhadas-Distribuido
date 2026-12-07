@@ -243,3 +243,66 @@ func (bc *Blockchain) Reputacoes() map[string]ReputacaoUsuario {
 	defer bc.mu.RUnlock()
 	return bc.estado.SnapshotReputacoes()
 }
+
+// AnexarBlocoValidado valida um bloco vindo de outro proponente (hash, elo,
+// assinatura e regras de estado) e o anexa de forma idempotente se ainda nao estiver na cadeia.
+func (bc *Blockchain) AnexarBlocoValidado(b *Bloco, dir *identidade.Diretorio) error {
+	bc.mu.Lock()
+	defer bc.mu.Unlock()
+
+	if len(bc.blocos) == 0 {
+		return ErrCadeiaVazia
+	}
+	// Idempotencia: bloco ja confirmado com o mesmo hash
+	if int(b.Indice) < len(bc.blocos) {
+		if bc.blocos[b.Indice].Hash == b.Hash {
+			return nil
+		}
+		return ErrIndiceInvalido
+	}
+
+	anterior := bc.blocos[len(bc.blocos)-1]
+	if err := b.Validar(anterior, dir); err != nil {
+		return err
+	}
+
+	estadoAnterior := bc.estado.Clonar()
+	if err := bc.estado.AplicarBloco(b); err != nil {
+		return err
+	}
+
+	bc.blocos = append(bc.blocos, b)
+	if err := bc.salvar(); err != nil {
+		bc.blocos = bc.blocos[:len(bc.blocos)-1]
+		bc.estado = estadoAnterior
+		return err
+	}
+	return nil
+}
+
+// SubstituirSeMaiorEValida sincroniza a cadeia local com uma cadeia remota mais longa
+// apos validar todos os blocos, assinaturas e reconstruir o estado (catch-up apos falha).
+func (bc *Blockchain) SubstituirSeMaiorEValida(remotos []*Bloco, dir *identidade.Diretorio) (bool, error) {
+	bc.mu.Lock()
+	defer bc.mu.Unlock()
+
+	if len(remotos) <= len(bc.blocos) {
+		return false, nil
+	}
+
+	temp := &Blockchain{blocos: remotos, estado: NovoEstado()}
+	if err := temp.ValidarCadeia(dir); err != nil {
+		return false, err
+	}
+	est, err := ReconstruirEstado(remotos)
+	if err != nil {
+		return false, err
+	}
+
+	bc.blocos = remotos
+	bc.estado = est
+	if err := bc.salvar(); err != nil {
+		return false, err
+	}
+	return true, nil
+}
