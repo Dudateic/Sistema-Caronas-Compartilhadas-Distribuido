@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"Sistema-Caronas-Compartilhadas-Distribuido/componentes/cliente_servidor"
+	"Sistema-Caronas-Compartilhadas-Distribuido/componentes/identidade"
 	"Sistema-Caronas-Compartilhadas-Distribuido/componentes/modelos"
 	"Sistema-Caronas-Compartilhadas-Distribuido/componentes/visual"
 )
@@ -50,6 +51,7 @@ type sessaoMotorista struct {
 	endereco string
 	cli      *cliente_servidor.ClienteTCP
 	usuario  string
+	ident    *identidade.Identidade
 }
 
 func (s *sessaoMotorista) confirmar(pergunta string) bool {
@@ -87,6 +89,17 @@ func (s *sessaoMotorista) garantirConexao() error {
 func (s *sessaoMotorista) trocar(req any, tipoEsperado string, destino any) error {
 	if err := s.garantirConexao(); err != nil {
 		return err
+	}
+
+	// Assina automaticamente todas as operacoes apos o login mantendo o campo "tipo" no topo
+	if s.ident != nil {
+		if m, ok := req.(map[string]any); ok {
+			env, err := s.ident.Assinar(m)
+			if err != nil {
+				return fmt.Errorf("falha ao assinar operacao: %w", err)
+			}
+			m["assinatura"] = env
+		}
 	}
 
 	// Drena mensagens residuais pendentes no buffer
@@ -169,7 +182,7 @@ func main() {
 	defer func() { _ = cli.Fechar() }()
 
 	visual.MensagemSucesso(fmt.Sprintf("Conectado com sucesso ao servidor em %s!", endereco))
-	time.Sleep(1500 * time.Millisecond) // Pausa para permitir visualizar a mensagem de sucesso
+	time.Sleep(1500 * time.Millisecond)
 
 	s := &sessaoMotorista{
 		endereco: endereco,
@@ -206,14 +219,23 @@ func (s *sessaoMotorista) telaAcesso() bool {
 				continue
 			}
 
+			// Carrega ou gera a chave privada Ed25519 localmente antes do login
+			idLocal, novaChave, err := cliente_servidor.CarregarIdentidadeCliente("", identidade.Motorista, usuario)
+			if err != nil {
+				visual.MensagemErro(fmt.Sprintf("Falha ao carregar chave local: %v", err))
+				lerEntrada("\nPressione ENTER para continuar...")
+				continue
+			}
+
 			req := map[string]any{
-				"tipo":  cliente_servidor.TipoLoginReq,
-				"login": usuario,
-				"senha": senha,
+				"tipo":          cliente_servidor.TipoLoginReq,
+				"login":         usuario,
+				"senha":         senha,
+				"chave_publica": idLocal.Publica(),
 			}
 
 			var resp cliente_servidor.RespostaLogin
-			err := s.trocar(req, cliente_servidor.TipoLoginRes, &resp)
+			err = s.trocar(req, cliente_servidor.TipoLoginRes, &resp)
 			if err != nil {
 				visual.MensagemErro(fmt.Sprintf("Falha na comunicacao com servidor: %v", err))
 				lerEntrada("\nPressione ENTER para continuar...")
@@ -233,6 +255,10 @@ func (s *sessaoMotorista) telaAcesso() bool {
 			}
 
 			s.usuario = usuario
+			s.ident = idLocal
+			if novaChave {
+				visual.MensagemSucesso(fmt.Sprintf("Chave Ed25519 gerada localmente | Fingerprint: %s", idLocal.Publica().Impressao))
+			}
 			visual.MensagemSucesso(fmt.Sprintf("Bem-vindo(a), %s!", s.usuario))
 			time.Sleep(1 * time.Second)
 			return true
@@ -247,16 +273,24 @@ func (s *sessaoMotorista) telaAcesso() bool {
 				continue
 			}
 
+			idLocal, _, err := cliente_servidor.CarregarIdentidadeCliente("", identidade.Motorista, usuario)
+			if err != nil {
+				visual.MensagemErro(fmt.Sprintf("Falha ao gerar chave local: %v", err))
+				lerEntrada("\nPressione ENTER para continuar...")
+				continue
+			}
+
 			req := map[string]any{
-				"tipo":         cliente_servidor.TipoCadastroReq,
-				"nome":         usuario,
-				"login":        usuario,
-				"senha":        senha,
-				"tipo_usuario": string(modelos.UsuarioMotorista),
+				"tipo":          cliente_servidor.TipoCadastroReq,
+				"nome":          usuario,
+				"login":         usuario,
+				"senha":         senha,
+				"tipo_usuario":  string(modelos.UsuarioMotorista),
+				"chave_publica": idLocal.Publica(),
 			}
 
 			var resp cliente_servidor.RespostaSimples
-			err := s.trocar(req, cliente_servidor.TipoCadastroRes, &resp)
+			err = s.trocar(req, cliente_servidor.TipoCadastroRes, &resp)
 			if err != nil {
 				visual.MensagemErro(fmt.Sprintf("Falha ao registrar usuario: %v", err))
 				lerEntrada("\nPressione ENTER para continuar...")
@@ -264,7 +298,7 @@ func (s *sessaoMotorista) telaAcesso() bool {
 			}
 
 			if resp.Sucesso {
-				visual.MensagemSucesso("Conta de motorista criada! Faca login na opcao 1.")
+				visual.MensagemSucesso("Conta de motorista criada com chave Ed25519 local! Faca login na opcao 1.")
 			} else {
 				visual.MensagemErro(resp.Mensagem)
 			}

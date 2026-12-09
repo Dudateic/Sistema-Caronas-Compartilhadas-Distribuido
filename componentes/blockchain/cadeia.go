@@ -51,12 +51,7 @@ func CarregarOuCriar(diretorioDados, proponente string, id *identidade.Identidad
 		return nil, err
 	}
 
-	genesis := NovoBlocoGenesis(proponente)
-	if id != nil {
-		if err := genesis.Assinar(id); err != nil {
-			return nil, err
-		}
-	}
+	genesis := NovoBlocoGenesisConsorcio()
 	bc := &Blockchain{
 		blocos:  []*Bloco{genesis},
 		estado:  NovoEstado(),

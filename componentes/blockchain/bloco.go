@@ -178,3 +178,18 @@ func (b *Bloco) Validar(anterior *Bloco, dir *identidade.Diretorio) error {
 
 	return nil
 }
+
+// NovoBlocoGenesisConsorcio gera um bloco genesis deterministico identico em
+// todos os nos da rede permissionada (mesmo hash em qualquer servidor).
+func NovoBlocoGenesisConsorcio() *Bloco {
+	b := &Bloco{
+		Indice:       0,
+		Timestamp:    0,
+		HashAnterior: HashGenesisAnterior,
+		Transacoes:   []Transacao{},
+		Proponente:   "CONSORCIO",
+	}
+	b.RaizTransacoes = CalcularRaizTransacoes(b.Transacoes)
+	b.Hash = b.CalcularHash()
+	return b
+}
